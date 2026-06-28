@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>2048</title>
+<script src="./sdk.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+html,body{width:100%;height:100%;overflow:hidden;touch-action:none;background:#faf8ef;}
+body{
+  font-family:'Clear Sans','Helvetica Neue',Arial,sans-serif;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  padding:12px;
+}
+
+.header{
+  width:100%;
+  max-width:500px;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  margin-bottom:8px;
+}
+h1{font-size:42px;font-weight:700;color:#776e65;line-height:1;}
+.scores{display:flex;gap:6px;}
+.score-box{
+  background:#bbada0;border-radius:6px;
+  padding:5px 12px;text-align:center;min-width:64px;
+}
+.score-label{font-size:10px;color:#eee4da;text-transform:uppercase;font-weight:700;letter-spacing:0.5px;}
+.score-val{font-size:18px;font-weight:700;color:#fff;line-height:1.2;}
+
+.btn-new{
+  width:100%;max-width:500px;
+  background:#8f7a66;color:#f9f6f2;border:none;
+  border-radius:6px;padding:10px;font-size:15px;font-weight:700;
+  cursor:pointer;margin-bottom:8px;font-family:inherit;
+}
+.btn-new:active{opacity:0.8;}
+
+/* Board fills available space — JS sets exact px size */
+#boardWrap{
+  position:relative;
+  background:#bbada0;
+  border-radius:8px;
+  flex-shrink:0;
+}
+#grid{
+  position:absolute;inset:0;
+  display:grid;
+  grid-template-columns:repeat(4,1fr);
+}
+.cell{background:#cdc1b4;border-radius:4px;margin:4px;}
+
+#tileLayer{position:absolute;inset:0;pointer-events:none;}
+
+.tile{
+  position:absolute;
+  border-radius:4px;
+  display:flex;align-items:center;justify-content:center;
+  font-weight:700;
+  transition:left 0.1s,top 0.1s;
+}
+.tile.tnew{animation:tnew 0.15s ease-out both;}
+.tile.tmerge{animation:tmerge 0.2s ease-out both;}
+@keyframes tnew{0%{transform:scale(0);}100%{transform:scale(1);}}
+@keyframes tmerge{0%{transform:scale(1);}50%{transform:scale(1.15);}100%{transform:scale(1);}}
+
+.overlay{
+  position:absolute;inset:0;background:rgba(238,228,218,0.75);
+  border-radius:8px;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:10px;z-index:50;
+  animation:fin 0.4s ease;
+}
+@keyframes fin{from{opacity:0;}to{opacity:1;}}
+.overlay-title{font-size:40px;font-weight:700;color:#776e65;}
+.overlay-sub{font-size:14px;color:#776e65;text-align:center;padding:0 16px;}
+.overlay .btn-new{width:auto;max-width:none;padding:10px 28px;margin:0;}
+
+.hint{font-size:11px;color:#bbada0;margin-top:8px;text-align:center;}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>2048</h1>
+  <div class="scores">
+    <div class="score-box"><div class="score-label">Счёт</div><div class="score-val" id="score">0</div></div>
+    <div class="score-box"><div class="score-label">Рекорд 🏆</div><div class="score-val" id="best">0</div></div>
+  </div>
+</div>
+
+<button class="btn-new" onclick="newGame()">Новая игра</button>
+
+<div id="boardWrap">
+  <div id="grid"></div>
+  <div id="tileLayer"></div>
+</div>
+
+<div class="hint">Свайпай в любую сторону</div>
+
+<script>
+const COLORS={
+  2:['#eee4da','#776e65'],4:['#ede0c8','#776e65'],
+  8:['#f2b179','#f9f6f2'],16:['#f59563','#f9f6f2'],
+  32:['#f67c5f','#f9f6f2'],64:['#f65e3b','#f9f6f2'],
+  128:['#edcf72','#f9f6f2'],256:['#edcc61','#f9f6f2'],
+  512:['#edc850','#f9f6f2'],1024:['#edc53f','#f9f6f2'],
+  2048:['#edc22e','#f9f6f2'],4096:['#3c3a32','#f9f6f2'],
+  8192:['#3c3a32','#f9f6f2'],
+};
+function tileColor(v){return COLORS[v]||['#3c3a32','#f9f6f2'];}
+
+const N=4;
+let grid,score,best,moving;
+let CELL=0,GAP=4,PAD=8; // will be computed
+
+function computeSize(){
+  // Available space minus all fixed elements
+  const usedH = 12 + 60 + 8 + 46 + 8 + 20 + 8; // padding+header+gap+btn+gap+hint+gap
+  const maxW = window.innerWidth - 24;
+  const maxH = window.innerHeight - usedH;
+  const size = Math.floor(Math.min(maxW, maxH));
+  const wrap = document.getElementById('boardWrap');
+  wrap.style.width = size+'px';
+  wrap.style.height = size+'px';
+  GAP = Math.max(4, Math.floor(size/60));
+  PAD = GAP*2;
+  CELL = Math.floor((size - PAD*2 - GAP*3) / 4);
+}
+
+function idx(r,c){return r*N+c;}
+
+function newGame(){
+  grid=Array(N*N).fill(0);
+  score=0;moving=false;
+  addRandom();addRandom();
+  updateScore();render(true);hideOverlay();
+}
+
+function addRandom(){
+  const empty=grid.map((v,i)=>v===0?i:-1).filter(i=>i>=0);
+  if(!empty.length)return -1;
+  const i=empty[Math.floor(Math.random()*empty.length)];
+  grid[i]=Math.random()<0.9?2:4;
+  return i;
+}
+
+function move(dir){
+  let g=[...grid],gained=0,moved=false;
+  const merged=new Set();
+  function slideRow(row){
+    let r=row.filter(v=>v);
+    for(let i=0;i<r.length-1;i++){
+      if(r[i]===r[i+1]&&!merged.has(i)){r[i]*=2;gained+=r[i];r.splice(i+1,1);merged.add(i);}
+    }
+    while(r.length<N)r.push(0);
+    return r;
+  }
+  for(let a=0;a<N;a++){
+    let row=[];
+    for(let b=0;b<N;b++){
+      if(dir===0)row.push(g[idx(a,b)]);
+      else if(dir===1)row.push(g[idx(a,N-1-b)]);
+      else if(dir===2)row.push(g[idx(b,a)]);
+      else row.push(g[idx(N-1-b,a)]);
+    }
+    const slid=slideRow(row);
+    for(let b=0;b<N;b++){
+      let pos;
+      if(dir===0)pos=idx(a,b);
+      else if(dir===1)pos=idx(a,N-1-b);
+      else if(dir===2)pos=idx(b,a);
+      else pos=idx(N-1-b,a);
+      if(g[pos]!==slid[b])moved=true;
+      g[pos]=slid[b];
+    }
+    merged.clear();
+  }
+  return{newGrid:g,gained,moved};
+}
+
+function isOver(){
+  if(grid.includes(0))return false;
+  for(let d=0;d<4;d++){if(move(d).moved)return false;}
+  return true;
+}
+
+function doMove(dir){
+  if(moving)return;
+  const{newGrid,gained,moved}=move(dir);
+  if(!moved)return;
+  moving=true;
+  grid=newGrid;score+=gained;
+  const mx=Math.max(...grid);
+  if(mx>best){best=mx;localStorage.setItem('2048best',best);}
+  updateScore();
+  const ni=addRandom();
+  render(false,ni);
+  setTimeout(()=>{
+    moving=false;
+    if(grid.includes(2048))showOverlay('🎉 2048!','Ты собрал 2048! Счёт: '+score);
+    else if(isOver())showOverlay('Игра окончена','Нет ходов. Счёт: '+score);
+  },160);
+}
+
+function updateScore(){
+  document.getElementById('score').textContent=score;
+  document.getElementById('best').textContent=best;
+}
+
+function fs(v){
+  const s=CELL;
+  if(v<100)return Math.floor(s*0.42)+'px';
+  if(v<1000)return Math.floor(s*0.34)+'px';
+  if(v<10000)return Math.floor(s*0.27)+'px';
+  return Math.floor(s*0.22)+'px';
+}
+
+function render(isNew,newIdx){
+  // grid cells
+  const gridEl=document.getElementById('grid');
+  gridEl.innerHTML='';
+  gridEl.style.padding=PAD+'px';
+  gridEl.style.gap=GAP+'px';
+  for(let i=0;i<N*N;i++){
+    const c=document.createElement('div');
+    c.className='cell';
+    c.style.cssText=`border-radius:${Math.floor(CELL/10)}px;margin:0;`;
+    gridEl.appendChild(c);
+  }
+
+  // tiles
+  const layer=document.getElementById('tileLayer');
+  layer.innerHTML='';
+  grid.forEach((v,i)=>{
+    if(!v)return;
+    const r=Math.floor(i/N),c=i%N;
+    const tile=document.createElement('div');
+    tile.className='tile'+(isNew||i===newIdx?' tnew':'');
+    const[bg,fg]=tileColor(v);
+    const x=PAD+c*(CELL+GAP);
+    const y=PAD+r*(CELL+GAP);
+    tile.style.cssText=`width:${CELL}px;height:${CELL}px;left:${x}px;top:${y}px;`+
+      `background:${bg};color:${fg};font-size:${fs(v)};`+
+      `border-radius:${Math.floor(CELL/10)}px;`;
+    tile.textContent=v;
+    layer.appendChild(tile);
+  });
+}
+
+function showOverlay(title,sub){
+  hideOverlay();
+  const ov=document.createElement('div');
+  ov.className='overlay';ov.id='overlay';
+  ov.innerHTML=`<div class="overlay-title">${title}</div>
+    <div class="overlay-sub">${sub}</div>
+    <button class="btn-new" onclick="newGame()">Ещё раз</button>`;
+  document.getElementById('boardWrap').appendChild(ov);
+}
+function hideOverlay(){const o=document.getElementById('overlay');if(o)o.remove();}
+
+// INPUT
+window.addEventListener('keydown',e=>{
+  const map={ArrowLeft:0,a:0,A:0,ArrowRight:1,d:1,D:1,ArrowUp:2,w:2,W:2,ArrowDown:3,s:3,S:3};
+  if(map[e.key]!==undefined){e.preventDefault();doMove(map[e.key]);}
+});
+let tx,ty;
+document.addEventListener('touchstart',e=>{if(e.touches.length!==1)return;tx=e.touches[0].clientX;ty=e.touches[0].clientY;},{passive:true});
+document.addEventListener('touchend',e=>{
+  if(tx===undefined)return;
+  const dx=e.changedTouches[0].clientX-tx,dy=e.changedTouches[0].clientY-ty;
+  tx=ty=undefined;
+  if(Math.abs(dx)<20&&Math.abs(dy)<20)return;
+  if(Math.abs(dx)>Math.abs(dy))doMove(dx<0?0:1);else doMove(dy<0?2:3);
+},{passive:true});
+window.addEventListener('resize',()=>{computeSize();render(false,-1);});
+
+// Яндекс SDK
+window.addEventListener('load',function(){
+  if(typeof YaGames!=='undefined'){
+    YaGames.init().then(function(ysdk){
+      window.ysdk=ysdk;
+      ysdk.features.LoadingAPI?.ready();
+    }).catch(function(){});
+  }
+});
+
+// START
+best=parseInt(localStorage.getItem('2048best')||'0');
+computeSize();
+newGame();
+</script>
+</body>
+</html>
